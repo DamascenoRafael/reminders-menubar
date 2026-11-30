@@ -235,6 +235,10 @@ func rmbDateTimeFormattedLocale() -> Locale {
     components["hours"] = hourCycle
     let weekday = UserPreferences.shared.firstWeekday ?? Calendar.current.firstWeekday
     components["fw"] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][weekday - 1]
+    // NOTE: Keep the system region (e.g. day/month order) even when a preferred language is set
+    if let region = (Locale.current as NSLocale).countryCode {
+        components["rg"] = "\(region.lowercased())zzzz"
+    }
     return Locale(identifier: NSLocale.localeIdentifier(fromComponents: components))
 }
 
