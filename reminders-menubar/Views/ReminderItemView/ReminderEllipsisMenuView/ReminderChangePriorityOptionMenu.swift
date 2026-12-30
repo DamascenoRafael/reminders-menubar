@@ -25,7 +25,7 @@ struct ReminderChangePriorityOptionMenu: View {
             changePriorityToggle(.none)
         } label: {
             HStack {
-                Image(rmbSymbol: .priorityHigh)
+                Image(rmbSymbol: .priority)
                 Text(rmbLocalized(.changeReminderPriorityMenuOption))
             }
         }

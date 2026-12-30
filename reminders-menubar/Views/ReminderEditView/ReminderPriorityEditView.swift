@@ -6,7 +6,7 @@ struct ReminderPriorityEditView: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(rmbSymbol: .priorityHigh)
+            Image(rmbSymbol: .priority)
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
                 .frame(width: 20)
@@ -25,9 +25,11 @@ struct ReminderPriorityEditView: View {
         Button {
             self.priority = priority
         } label: {
-            HStack {
-                if let symbol = priority.rmbSymbol {
-                    Image(rmbSymbol: symbol)
+            HStack(spacing: 4) {
+                if let badgeColor = priority.badgeColor {
+                    Circle()
+                        .fill(badgeColor)
+                        .frame(width: 7, height: 7)
                 }
                 Text(priority.title)
             }
@@ -36,7 +38,11 @@ struct ReminderPriorityEditView: View {
             .padding(.horizontal, 8)
         }
         .buttonStyle(.borderless)
-        .background(isSelected ? Color.rmbColor(.prioritySelectedBackground) : Color.secondary.opacity(0.1))
+        .background(
+            isSelected
+                ? (priority.badgeColor?.opacity(0.22) ?? Color.rmbColor(.prioritySelectedBackground))
+                : Color.secondary.opacity(0.1)
+        )
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }

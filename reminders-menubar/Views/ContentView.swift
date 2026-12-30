@@ -206,9 +206,36 @@ struct ContentView: View {
                     if section.reminders.isEmpty {
                         NoReminderItemsView(emptyList: .allItemsCompleted)
                     }
-                    ForEach(section.reminders) { reminderItem in
-                        ReminderItemView(reminderItem: reminderItem)
+                    let isReorderableSection = {
+                        guard userPreferences.reminderSortingOrder == .defaultOrder else { return false }
+                        if case .calendar = section { return true }
+                        return false
+                    }()
+                    let flattenedEntries = ReminderDisplayRow.flatten(
+                        reminders: section.reminders,
+                        calendarId: section.calendarId
+                    )
+                    ForEach(flattenedEntries) { entry in
+                        ReminderItemView(
+                            reminderItem: entry.reminderItem,
+                            renderChildrenInline: false
+                        )
+                        .moveDisabled(!isReorderableSection
+                            || appHasPopoverOpen
+                            || !entry.allowsManualReorder(
+                                dueDateOnTop: userPreferences.showRemindersWithDueDateOnTop
+                            )
+                        )
                     }
+                    .onMove(perform: isReorderableSection ? { fromOffsets, toOffset in
+                        guard let calendarId = section.calendarId else { return }
+                        remindersData.moveFlattenedReminders(
+                            in: flattenedEntries,
+                            calendarId: calendarId,
+                            fromOffsets: fromOffsets,
+                            toOffset: toOffset
+                        )
+                    } : nil)
                 }
                 .modifier(ListSectionModifier())
             }

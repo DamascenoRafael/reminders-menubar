@@ -158,7 +158,7 @@ extension EKReminder {
         return performPrivateBoolGetter("isUrgentStateEnabledForCurrentUser", on: backingObject)
     }
 
-    private var reminderBackingObject: AnyObject? {
+    var reminderBackingObject: AnyObject? {
         guard let backingObject = performPrivateSelector("backingObject", on: self) else {
             return nil
         }
@@ -304,10 +304,191 @@ extension EKReminder {
     }
 
     /// NOTE: Commits the save request synchronously.
-    private func commitSaveRequest(_ saveRequest: AnyObject) {
+    @discardableResult
+    func commitSaveRequest(_ saveRequest: AnyObject) -> Bool {
         let saveSyncSel = NSSelectorFromString("saveSynchronouslyWithError:")
-        if saveRequest.responds(to: saveSyncSel) {
-            _ = saveRequest.perform(saveSyncSel, with: nil)
+        guard saveRequest.responds(to: saveSyncSel),
+              let saveRequestClass = object_getClass(saveRequest),
+              let saveMethod = class_getInstanceMethod(saveRequestClass, saveSyncSel) else {
+            return false
         }
+
+        let imp = method_getImplementation(saveMethod)
+        typealias SaveFunc = @convention(c) (
+            AnyObject,
+            Selector,
+            AutoreleasingUnsafeMutablePointer<NSError?>?
+        ) -> ObjCBool
+        let saveFunc = unsafeBitCast(imp, to: SaveFunc.self)
+        var error: NSError?
+        let saved = saveFunc(saveRequest, saveSyncSel, &error).boolValue
+        if let error {
+            print("Error committing REMSaveRequest:", error.localizedDescription)
+        }
+        return saved
+    }
+
+    // NOTE: Reorders this reminder relative to a sibling reminder inside the same list (or same parent reminder
+    // for subtasks) using ReminderKit private APIs so that the manual order syncs with Apple Reminders.
+    @discardableResult
+    func reorder(relativeTo sibling: EKReminder, insertAfter: Bool, parentReminder: EKReminder? = nil) -> Bool {
+        guard let sourceBacking = reminderBackingObject,
+              let targetBacking = sibling.reminderBackingObject,
+              let calendar = calendar,
+              let listBacking = calendar.listBackingObject,
+              let store = performPrivateSelector("store", on: sourceBacking),
+              let saveRequestClass: AnyObject = NSClassFromString("REMSaveRequest"),
+              let allocedSaveRequest = performPrivateSelector("alloc", on: saveRequestClass),
+              let saveRequest = performPrivateSelector("initWithStore:", on: allocedSaveRequest, with: store),
+              let sourceChangeItem = performPrivateSelector("updateReminder:", on: saveRequest, with: sourceBacking),
+              let targetChangeItem = performPrivateSelector(
+                  "updateReminder:",
+                  on: saveRequest,
+                  with: targetBacking
+              ) else {
+            return false
+        }
+
+        let insertSelectorName = insertAfter
+            ? "insertReminderChangeItem:afterReminderChangeItem:"
+            : "insertReminderChangeItem:beforeReminderChangeItem:"
+        let insertSelector = NSSelectorFromString(insertSelectorName)
+
+        let container: AnyObject?
+        if let parentBacking = parentReminder?.reminderBackingObject
+            ?? resolveParentReminderBackingObject(for: sourceBacking, store: store) {
+            if let parentChangeItem = performPrivateSelector("updateReminder:", on: saveRequest, with: parentBacking),
+               let subtaskContext = performPrivateSelector("subtaskContext", on: parentChangeItem) {
+                container = subtaskContext
+            } else {
+                container = nil
+            }
+        } else if parentId != nil {
+            // Subtask whose parent REMReminder could not be resolved; avoid corrupting hierarchy
+            return false
+        } else {
+            container = performPrivateSelector("updateList:", on: saveRequest, with: listBacking)
+        }
+
+        guard let container,
+              container.responds(to: insertSelector),
+              let containerClass = object_getClass(container),
+              let insertMethod = class_getInstanceMethod(containerClass, insertSelector) else {
+            return false
+        }
+
+        let imp = method_getImplementation(insertMethod)
+        typealias InsertFunc = @convention(c) (AnyObject, Selector, AnyObject, AnyObject) -> Void
+        let insertFunc = unsafeBitCast(imp, to: InsertFunc.self)
+        insertFunc(container, insertSelector, sourceChangeItem, targetChangeItem)
+
+        return commitSaveRequest(saveRequest)
+    }
+
+    // NOTE: Persists the full relative ordering of a sibling sequence inside a list (or under a parent reminder
+    // for subtasks) in a single REMSaveRequest so that Apple Reminders matches the user's manual order.
+    @discardableResult
+    static func reorderSequence(
+        _ reminders: [EKReminder],
+        in calendar: EKCalendar,
+        parentReminder: EKReminder? = nil
+    ) -> Bool {
+        guard reminders.count >= 2,
+              let firstReminder = reminders.first,
+              let firstBacking = firstReminder.reminderBackingObject,
+              let listBacking = calendar.listBackingObject,
+              let store = firstReminder.performPrivateSelector("store", on: firstBacking),
+              let saveRequestClass: AnyObject = NSClassFromString("REMSaveRequest"),
+              let allocedSaveRequest = firstReminder.performPrivateSelector("alloc", on: saveRequestClass),
+              let saveRequest = firstReminder.performPrivateSelector(
+                  "initWithStore:",
+                  on: allocedSaveRequest,
+                  with: store
+              ) else {
+            return false
+        }
+
+        let insertSelector = NSSelectorFromString("insertReminderChangeItem:afterReminderChangeItem:")
+
+        let container: AnyObject?
+        if let parentBacking = parentReminder?.reminderBackingObject
+            ?? firstReminder.resolveParentReminderBackingObject(for: firstBacking, store: store) {
+            if let parentChangeItem = firstReminder.performPrivateSelector(
+                "updateReminder:",
+                on: saveRequest,
+                with: parentBacking
+            ),
+               let subtaskContext = firstReminder.performPrivateSelector("subtaskContext", on: parentChangeItem) {
+                container = subtaskContext
+            } else {
+                container = nil
+            }
+        } else if firstReminder.parentId != nil {
+            return false
+        } else {
+            container = firstReminder.performPrivateSelector("updateList:", on: saveRequest, with: listBacking)
+        }
+
+        guard let container,
+              container.responds(to: insertSelector),
+              let containerClass = object_getClass(container),
+              let insertMethod = class_getInstanceMethod(containerClass, insertSelector) else {
+            return false
+        }
+
+        var changeItems: [AnyObject] = []
+        changeItems.reserveCapacity(reminders.count)
+        for reminder in reminders {
+            guard let backing = reminder.reminderBackingObject,
+                  let changeItem = firstReminder.performPrivateSelector(
+                      "updateReminder:",
+                      on: saveRequest,
+                      with: backing
+                  ) else {
+                return false
+            }
+            changeItems.append(changeItem)
+        }
+
+        let imp = method_getImplementation(insertMethod)
+        typealias InsertFunc = @convention(c) (AnyObject, Selector, AnyObject, AnyObject) -> Void
+        let insertFunc = unsafeBitCast(imp, to: InsertFunc.self)
+
+        for index in 1..<changeItems.count {
+            insertFunc(container, insertSelector, changeItems[index], changeItems[index - 1])
+        }
+
+        return firstReminder.commitSaveRequest(saveRequest)
+    }
+
+    private func resolveParentReminderBackingObject(
+        for reminderBacking: AnyObject,
+        store: AnyObject
+    ) -> AnyObject? {
+        if let parentBacking = performPrivateSelector("parentReminder", on: reminderBacking) {
+            return parentBacking
+        }
+
+        guard let parentObjectId = performPrivateSelector("parentReminderID", on: reminderBacking) else {
+            return nil
+        }
+
+        let fetchSel = NSSelectorFromString("fetchReminderWithObjectID:error:")
+        guard store.responds(to: fetchSel),
+              let storeClass = object_getClass(store),
+              let fetchMethod = class_getInstanceMethod(storeClass, fetchSel) else {
+            return nil
+        }
+
+        let imp = method_getImplementation(fetchMethod)
+        typealias FetchFunc = @convention(c) (
+            AnyObject,
+            Selector,
+            AnyObject,
+            AutoreleasingUnsafeMutablePointer<NSError?>?
+        ) -> AnyObject?
+        let fetchFunc = unsafeBitCast(imp, to: FetchFunc.self)
+        var error: NSError?
+        return fetchFunc(store, fetchSel, parentObjectId, &error)
     }
 }

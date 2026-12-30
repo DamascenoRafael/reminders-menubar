@@ -10,6 +10,9 @@ enum RmbColor {
     case tagHighlight
     case dateHighlight
     case priorityHighlight
+    case priorityHigh
+    case priorityMedium
+    case priorityLow
     case urgentHighlight
     case flaggedHighlight
     case prioritySelectedBackground
@@ -45,6 +48,12 @@ enum RmbColor {
             return .blue
         case .priorityHighlight:
             return .red
+        case .priorityHigh:
+            return .red
+        case .priorityMedium:
+            return .orange
+        case .priorityLow:
+            return .blue
         case .urgentHighlight:
             return .purple
         case .flaggedHighlight:

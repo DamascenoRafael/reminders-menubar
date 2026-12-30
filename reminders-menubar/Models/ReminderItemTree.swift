@@ -44,7 +44,8 @@ enum ReminderItemTree {
                 remainingReminders.append(ReminderItem(
                     for: reminderItem.reminder,
                     isChild: isChildLevel,
-                    withChildren: remainingChildrenResult.reminders
+                    withChildren: remainingChildrenResult.reminders,
+                    preserveChildrenOrder: true
                 ))
             }
         }

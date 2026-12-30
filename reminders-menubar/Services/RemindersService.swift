@@ -282,4 +282,31 @@ class RemindersService {
             print("Error removing reminder:", error.localizedDescription)
         }
     }
+
+    @discardableResult
+    func reorder(
+        reminder: EKReminder,
+        relativeTo sibling: EKReminder,
+        insertAfter: Bool,
+        parentReminder: EKReminder? = nil
+    ) -> Bool {
+        return reminder.reorder(
+            relativeTo: sibling,
+            insertAfter: insertAfter,
+            parentReminder: parentReminder
+        )
+    }
+
+    @discardableResult
+    func reorder(
+        reminders: [EKReminder],
+        in calendar: EKCalendar,
+        parentReminder: EKReminder? = nil
+    ) -> Bool {
+        return EKReminder.reorderSequence(
+            reminders,
+            in: calendar,
+            parentReminder: parentReminder
+        )
+    }
 }

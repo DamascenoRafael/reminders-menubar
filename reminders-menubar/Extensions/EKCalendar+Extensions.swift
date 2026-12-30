@@ -1,7 +1,7 @@
 import EventKit
 
 extension EKCalendar {
-    private var listBackingObject: AnyObject? {
+    var listBackingObject: AnyObject? {
         let backingObjectSelector = NSSelectorFromString("backingObject")
         let listSelector = NSSelectorFromString("_list")
 

@@ -14,7 +14,6 @@ struct GeneralSettingsTab: View {
                         set: { launchAtLoginService.setEnabled($0) }
                     )
                 )
-                .disabled(launchAtLoginService.status == .unavailable)
 
                 launchAtLoginStatusNote
             }

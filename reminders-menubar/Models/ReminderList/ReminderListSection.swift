@@ -46,4 +46,13 @@ enum ReminderListSection: Identifiable, Equatable {
             return count
         }
     }
+
+    var calendarId: String? {
+        switch self {
+        case .calendar(let list, _):
+            return list.id
+        case .tag:
+            return nil
+        }
+    }
 }

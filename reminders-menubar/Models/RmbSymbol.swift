@@ -5,6 +5,7 @@ enum RmbSymbol {
     case alarm
     case flag
     case flagFill
+    case priority
     case priorityHigh
     case priorityMedium
     case priorityLow
@@ -59,20 +60,14 @@ enum RmbSymbol {
             return "flag"
         case .flagFill:
             return "flag.fill"
+        case .priority:
+            return "smallcircle.filled.circle"
         case .priorityHigh:
-            if #available(macOS 13, *) {
-                return "exclamationmark.3"
-            } else {
-                return "exclamationmark"
-            }
+            return "circle.fill"
         case .priorityMedium:
-            if #available(macOS 13, *) {
-                return "exclamationmark.2"
-            } else {
-                return "exclamationmark"
-            }
+            return "circle.fill"
         case .priorityLow:
-            return "exclamationmark"
+            return "circle.fill"
         case .menubarRectangle:
             return "menubar.rectangle"
         case .arrowDownCircle:

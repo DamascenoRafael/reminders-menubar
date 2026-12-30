@@ -6,6 +6,7 @@ import EventKit
 class RemindersData: ObservableObject {
     private var cancellationTokens: [AnyCancellable] = []
     private let previewService = MenuBarPreviewService()
+    private var isSuppressingSortingPreferenceUpdate = false
 
     init() {
         addObservers()
@@ -44,8 +45,9 @@ class RemindersData: ObservableObject {
         )
         .dropFirst()
         .sink { [weak self] _ in
+            guard let self, !self.isSuppressingSortingPreferenceUpdate else { return }
             Task {
-                await self?.update()
+                await self.update()
             }
         }
         .store(in: &cancellationTokens)
@@ -163,7 +165,8 @@ class RemindersData: ObservableObject {
             return ReminderListSection.calendar(
                 CalendarReminderList(
                     for: $0.calendar,
-                    with: exclusionResult.reminders
+                    with: exclusionResult.reminders,
+                    preserveOrder: true
                 ),
                 hiddenUpcomingReminderCount: exclusionResult.excludedCount
             )
@@ -374,5 +377,174 @@ class RemindersData: ObservableObject {
         }
 
         upcomingReminders = upcomingReminders.filter { !idsToRemove.contains($0.id) }
+    }
+
+    func moveFlattenedReminders(
+        in rows: [ReminderDisplayRow],
+        calendarId: String,
+        fromOffsets: IndexSet,
+        toOffset: Int
+    ) {
+        guard UserPreferences.shared.reminderSortingOrder == .defaultOrder,
+              let resolution = ReminderReorderResolver.resolveMove(
+                  in: rows,
+                  fromOffsets: fromOffsets,
+                  toOffset: toOffset,
+                  dueDateOnTop: UserPreferences.shared.showRemindersWithDueDateOnTop
+              ) else {
+            return
+        }
+
+        reorderReminder(
+            calendarId: calendarId,
+            parentId: resolution.parentId,
+            sourceId: resolution.sourceId,
+            targetId: resolution.targetId,
+            insertAfter: resolution.insertAfter
+        )
+    }
+
+    func reorderReminder(
+        calendarId: String,
+        parentId: String?,
+        sourceId: String,
+        targetId: String,
+        insertAfter: Bool
+    ) {
+        guard sourceId != targetId,
+              let listIndex = filteredCalendarReminderLists.firstIndex(where: { $0.id == calendarId }) else {
+            return
+        }
+
+        let list = filteredCalendarReminderLists[listIndex]
+        let sourceReminder: EKReminder
+        let targetReminder: EKReminder
+        let parentReminder: EKReminder?
+        let reorderedSiblings: [ReminderItem]
+        let updatedReminders: [ReminderItem]
+
+        if let parentId {
+            guard let parentIndex = list.reminders.firstIndex(where: { $0.id == parentId }) else {
+                return
+            }
+            let parentItem = list.reminders[parentIndex]
+            guard let reordered = Self.reorderedItems(
+                in: parentItem.childReminders,
+                sourceId: sourceId,
+                targetId: targetId,
+                insertAfter: insertAfter
+            ) else {
+                return
+            }
+            sourceReminder = reordered.source.reminder
+            targetReminder = reordered.target.reminder
+            parentReminder = parentItem.reminder
+            reorderedSiblings = reordered.items
+
+            var newTopLevel = list.reminders
+            newTopLevel[parentIndex] = ReminderItem(
+                for: parentItem.reminder,
+                isChild: parentItem.isChild,
+                withChildren: reordered.items,
+                preserveChildrenOrder: true
+            )
+            updatedReminders = newTopLevel
+        } else {
+            guard let reordered = Self.reorderedItems(
+                in: list.reminders,
+                sourceId: sourceId,
+                targetId: targetId,
+                insertAfter: insertAfter
+            ) else {
+                return
+            }
+            sourceReminder = reordered.source.reminder
+            targetReminder = reordered.target.reminder
+            parentReminder = nil
+            reorderedSiblings = reordered.items
+            updatedReminders = reordered.items
+        }
+
+        let crossesFlagOrPriority = UserPreferences.shared.sortRemindersByFlagAndPriority
+            && !Self.haveSameFlagAndPriorityGroup(sourceReminder, targetReminder)
+
+        let saved: Bool
+        if crossesFlagOrPriority {
+            let dueDateOnTop = UserPreferences.shared.showRemindersWithDueDateOnTop
+            let remindersToPersist = reorderedSiblings
+                .filter { !(dueDateOnTop && $0.reminder.hasDueDate) }
+                .map(\.reminder)
+            saved = RemindersService.shared.reorder(
+                reminders: remindersToPersist,
+                in: list.calendar,
+                parentReminder: parentReminder
+            )
+        } else {
+            saved = RemindersService.shared.reorder(
+                reminder: sourceReminder,
+                relativeTo: targetReminder,
+                insertAfter: insertAfter,
+                parentReminder: parentReminder
+            )
+        }
+
+        guard saved else {
+            return
+        }
+
+        if crossesFlagOrPriority {
+            isSuppressingSortingPreferenceUpdate = true
+            UserPreferences.shared.sortRemindersByFlagAndPriority = false
+            isSuppressingSortingPreferenceUpdate = false
+        }
+
+        var updatedLists = filteredCalendarReminderLists
+        updatedLists[listIndex] = CalendarReminderList(
+            for: list.calendar,
+            with: updatedReminders,
+            preserveOrder: true
+        )
+        filteredCalendarReminderLists = updatedLists
+    }
+
+    private static func haveSameFlagAndPriorityGroup(_ lhs: EKReminder, _ rhs: EKReminder) -> Bool {
+        if lhs.isFlagged != rhs.isFlagged {
+            return false
+        }
+        if lhs.isFlagged {
+            return true
+        }
+        return lhs.ekPriority == rhs.ekPriority
+    }
+
+    private static func reorderedItems(
+        in items: [ReminderItem],
+        sourceId: String,
+        targetId: String,
+        insertAfter: Bool
+    ) -> (items: [ReminderItem], source: ReminderItem, target: ReminderItem)? {
+        guard let sourceIndex = items.firstIndex(where: { $0.id == sourceId }),
+              let targetIndex = items.firstIndex(where: { $0.id == targetId }),
+              sourceIndex != targetIndex else {
+            return nil
+        }
+
+        let sourceItem = items[sourceIndex]
+        let targetItem = items[targetIndex]
+
+        var reordered = items
+        reordered.remove(at: sourceIndex)
+        guard let adjustedTargetIndex = reordered.firstIndex(where: { $0.id == targetId }) else {
+            return nil
+        }
+
+        let insertionIndex = insertAfter ? adjustedTargetIndex + 1 : adjustedTargetIndex
+        reordered.insert(sourceItem, at: insertionIndex)
+
+        guard reordered.map(\.id) != items.map(\.id) else {
+            return nil
+        }
+
+        return (reordered, sourceItem, targetItem)
     }
 }

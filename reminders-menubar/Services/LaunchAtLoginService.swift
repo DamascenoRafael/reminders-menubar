@@ -15,6 +15,8 @@ final class LaunchAtLoginService: ObservableObject {
 
     @Published private(set) var status: Status = .disabled
 
+    private var lastRegistrationFailed = false
+
     private static let migrationVersionKey = "launchAtLoginMigrationVersion"
     private static let currentMigrationVersion = 3
 
@@ -83,12 +85,14 @@ final class LaunchAtLoginService: ObservableObject {
         let mainStatus = SMAppService.mainApp.status
 
         if mainStatus == .requiresApproval {
+            lastRegistrationFailed = false
             return .requiresApproval
         }
         if mainStatus == .enabled || isLegacyLoginItemEnabled() {
+            lastRegistrationFailed = false
             return .enabled
         }
-        if mainStatus == .notFound {
+        if mainStatus == .notFound && lastRegistrationFailed {
             return .unavailable
         }
         return .disabled
@@ -106,7 +110,11 @@ final class LaunchAtLoginService: ObservableObject {
             } else {
                 try mainAppService.unregister()
             }
+            lastRegistrationFailed = false
         } catch {
+            if isEnabled {
+                lastRegistrationFailed = true
+            }
             print("Failed to \(isEnabled ? "enable" : "disable") launch at login [modern]:", error.localizedDescription)
         }
     }

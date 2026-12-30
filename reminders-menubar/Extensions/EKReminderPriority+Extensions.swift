@@ -1,3 +1,4 @@
+import SwiftUI
 import EventKit
 
 extension EKReminderPriority {
@@ -9,6 +10,32 @@ extension EKReminderPriority {
             return .priorityMedium
         case .low:
             return .priorityLow
+        default:
+            return nil
+        }
+    }
+
+    var badgeLabel: String? {
+        switch self {
+        case .high:
+            return "P0"
+        case .medium:
+            return "P1"
+        case .low:
+            return "P2"
+        default:
+            return nil
+        }
+    }
+
+    var badgeColor: Color? {
+        switch self {
+        case .high:
+            return .rmbColor(.priorityHigh)
+        case .medium:
+            return .rmbColor(.priorityMedium)
+        case .low:
+            return .rmbColor(.priorityLow)
         default:
             return nil
         }

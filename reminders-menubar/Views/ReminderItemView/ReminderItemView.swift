@@ -10,6 +10,7 @@ struct ReminderItemView: View {
 
     var reminderItem: ReminderItem
     var showCalendarTitle = false
+    var renderChildrenInline = true
 
     @State private var reminderItemIsHovered = false
     @State private var showingEditPopover = false
@@ -36,6 +37,17 @@ struct ReminderItemView: View {
 
     @ViewBuilder
     private func mainReminderItemView() -> some View {
+        rowContentView()
+
+        if renderChildrenInline {
+            ForEach(reminderItem.childReminders) { childReminderItem in
+                ReminderItemView(reminderItem: childReminderItem)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rowContentView() -> some View {
         HStack(alignment: .top) {
             ReminderCompleteButton(reminderItem: reminderItem, isPendingCompletion: $isPendingCompletion)
 
@@ -137,47 +149,58 @@ struct ReminderItemView: View {
         .onChange(of: showingEditPopover) { isOpen in
             appHasPopoverOpen.wrappedValue = isOpen
         }
-
-        ForEach(reminderItem.childReminders) { reminderItem in
-            ReminderItemView(reminderItem: reminderItem)
-        }
     }
 
     private func reminderTitleText() -> Text {
         let titleText = Text(reminderItem.reminder.title.toDetectedLinkAttributedString())
 
-        var prefixes: [(symbol: RmbSymbol, color: Color)] = []
-        if reminderItem.reminder.isFlagged {
-            prefixes.append((.flagFill, .orange))
-        }
-        if let prioritySymbol = reminderItem.reminder.ekPriority.rmbSymbol {
-            prefixes.append((prioritySymbol, Color(reminderItem.reminder.calendar.color)))
-        }
-
-        guard !prefixes.isEmpty else {
+        guard reminderItem.reminder.isFlagged else {
             return titleText
         }
 
-        let prefixText = prefixes.reduce(Text(verbatim: "")) { result, prefix in
-            result + Text(Image(rmbSymbol: prefix.symbol)).foregroundColor(prefix.color) + Text(verbatim: " ")
-        }
-
-        return prefixText + titleText
+        return Text(Image(rmbSymbol: .flagFill)).foregroundColor(.rmbColor(.flaggedActive))
+            + Text(verbatim: " ")
+            + titleText
     }
 
     @ViewBuilder
     private func reminderTitleRow() -> some View {
         ZStack(alignment: .topTrailing) {
-            reminderTitleText()
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 22)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if let badgeLabel = reminderItem.reminder.ekPriority.badgeLabel,
+                   let badgeColor = reminderItem.reminder.ekPriority.badgeColor {
+                    priorityBadge(label: badgeLabel, color: badgeColor)
+                }
+
+                reminderTitleText()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.trailing, 22)
 
             trailingIndicator()
         }
         .alert(isPresented: $showingRemoveAlert) {
             removeReminderAlert(for: reminderItem.reminder)
         }
+    }
+
+    @ViewBuilder
+    private func priorityBadge(label: String, color: Color) -> some View {
+        Text(label)
+            .font(.system(size: 9, weight: .bold, design: .rounded))
+            .foregroundColor(color)
+            .padding(.horizontal, 4.5)
+            .padding(.vertical, 1)
+            .background(
+                Capsule()
+                    .fill(color.opacity(0.16))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(color.opacity(0.35), lineWidth: 0.5)
+            )
+            .fixedSize()
     }
 
     @ViewBuilder
